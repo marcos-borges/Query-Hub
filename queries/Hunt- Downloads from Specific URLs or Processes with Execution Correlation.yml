@@ -1,0 +1,109 @@
+# --- Query Metadata ---
+# Human-readable name for the query. Will be displayed as the title.
+name: "Hunt: Downloads from Specific URLs or Processes with Execution Correlation"
+
+# Description of what the query does and its purpose.
+# Using the YAML block scalar `|` allows for multi-line strings.
+description: |
+  Correlates file downloads from specified URLs/processes with subsequent execution events.
+  Links download sources to process execution for threat hunting and incident response.
+
+# The author or team that created the query.
+author: Marcos Ferreira
+
+# The required log sources to run this query successfully in Next-Gen SIEM.
+# This will be displayed in the UI to inform the user.
+log_sources:
+  - Endpoint
+
+# The CrowdStrike modules required to run this query.
+cs_required_modules:
+  - Insight
+
+# Tags for filtering and categorization.
+# Include relevant techniques, tactics, or platforms.
+tags:
+  - Hunting
+
+# --- Query Content ---
+# The actual CrowdStrike Query Language (CQL) code.
+# Using the YAML block scalar `|` allows for multi-line strings.
+cql: |
+  /*
+  Hunt: Downloads from Specific URLs or Processes with Execution Correlation
+  
+  DESCRIPTION:
+  Correlates file downloads from specified URLs/processes with subsequent execution events.
+  Links download sources to process execution for threat hunting and incident response.
+  
+  USE CASE:
+  - Monitor downloads from specific URLs/domains
+  - Track downloads by particular processes and users
+  - Correlate download sources with execution behavior
+  - Investigate file provenance and execution chains
+  - Analyze download patterns for compliance/security review
+  
+  PARAMETERS:
+  - ?{aid="*"} - Target specific agent/endpoint
+  - ?{ComputerName="*"} - Target specific hostname
+  - ?{UserName="*"} - Target specific user account
+  - ?{SourceURL="*"} - URL patterns (domain.com, *.domain.*, 192.168.1.*)
+  - ?{ProcessFileName="*"} - Process names (chrome.exe, powershell.exe, etc.)
+  - ?{FileName="*"} - Downloaded file names (*.exe, malware.zip, etc.)
+  
+  DISCLAIMER:
+  - MotwWritten events must exist for correlation to occur
+  - MotwWritten and ProcessRollup2/SyntheticProcessRollup2 events must occur within the same search window timeframe
+  */
+  
+  // Create Downloads lookup table from MOTW events with URL and file data
+  defineTable(
+      query={
+          aid = ?{aid="*"} AND
+          ComputerName = ?{ComputerName="*"} AND
+          #event_simpleName="MotwWritten" AND
+          (ReferrerUrl!="" OR HostUrl!="") AND 
+          (ReferrerUrl = ?{SourceURL="*"} OR HostUrl = ?{SourceURL="*"}) AND
+          (FileName = ?{FileName="*"} OR TargetFileName = ?{FileName="*"})
+      }, 
+      include=[HostUrl, ReferrerUrl, FileName, TargetFileName, ContextProcessId, aid], 
+      name="Downloads"
+  )
+  
+  // Filter for process creation events matching specified criteria (endpoint, host, user, process)
+  | aid = ?{aid="*"} AND ComputerName = ?{ComputerName="*"} AND UserName = ?{UserName="*"} AND (#event_simpleName=ProcessRollup2 OR #event_simpleName=SyntheticProcessRollup2) AND FileName = ?{ProcessFileName="*"}
+  
+  // Extract key process execution fields for correlation
+  | select([ComputerName, UserName, ParentBaseFileName, FileName, TargetProcessId, aid])
+  
+  // Rename FileName to avoid conflicts with download data
+  | rename(field="FileName", as="ProcessFileName")
+  
+  // Join process events with Downloads table via process IDs and agent ID
+  | match(file="Downloads", field=[TargetProcessId, aid], column=[ContextProcessId, aid])
+  
+  // Display complete download-to-execution chain with user and file context
+  | table([@timestamp, aid, ComputerName, UserName, ParentBaseFileName, ProcessFileName, FileName, TargetFileName, HostUrl, ReferrerUrl], limit=max)
+
+# Explanation of the query.
+# Using the YAML block scalar `|` allows for multi-line strings.
+# Uses markdown for formatting on the webpage.
+explanation: |
+  USE CASE:
+  - Monitor downloads from specific URLs/domains
+  - Track downloads by particular processes and users
+  - Correlate download sources with execution behavior
+  - Investigate file provenance and execution chains
+  - Analyze download patterns for compliance/security review
+  
+  PARAMETERS:
+  - ?{aid="*"} - Target specific agent/endpoint
+  - ?{ComputerName="*"} - Target specific hostname
+  - ?{UserName="*"} - Target specific user account
+  - ?{SourceURL="*"} - URL patterns (domain.com, *.domain.*, 192.168.1.*)
+  - ?{ProcessFileName="*"} - Process names (chrome.exe, powershell.exe, etc.)
+  - ?{FileName="*"} - Downloaded file names (*.exe, malware.zip, etc.)
+  
+  DISCLAIMER:
+  - MotwWritten events must exist for correlation to occur
+  - MotwWritten and ProcessRollup2/SyntheticProcessRollup2 events must occur within the same search window timeframe

@@ -1,0 +1,223 @@
+# --- Query Metadata ---
+# Human-readable name for the query. Will be displayed as the title.
+name: DNS External Resolution Risk Assessment - Corporate vs. Managed Infrastructure Analysis
+
+# Description of what the query does and its purpose.
+# Using the YAML block scalar `|` allows for multi-line strings.
+description: |
+  This query performs comprehensive DNS resolution analysis to identify potential security risks by correlating external DNS server usage with Falcon-managed infrastructure. It analyzes DNS queries from dns.exe processes to identify which DNS servers are being used and determines whether those servers are managed by CrowdStrike Falcon sensors, providing critical visibility into DNS security posture and potential unauthorized DNS usage.
+
+# The author or team that created the query.
+author: Marcos Ferreira
+
+# The required log sources to run this query successfully in Next-Gen SIEM.
+# This will be displayed in the UI to inform the user.
+log_sources:
+  - Endpoint
+
+# The CrowdStrike modules required to run this query.
+cs_required_modules:
+  - Insight
+
+# Tags for filtering and categorization.
+# Include relevant techniques, tactics, or platforms.
+tags:
+  - Hunting
+
+# --- Query Content ---
+# The actual CrowdStrike Query Language (CQL) code.
+# Using the YAML block scalar `|` allows for multi-line strings.
+cql: |
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // DNS External Resolution Risk Assessment - Corporate vs. Managed Infrastructure Analysis
+  // ═══════════════════════════════════════════════════════════════════════════════
+  //
+  // DESCRIPTION:
+  // This query performs comprehensive DNS resolution analysis to identify potential security 
+  // risks by correlating external DNS server usage with Falcon-managed infrastructure. It 
+  // analyzes DNS queries from dns.exe processes to identify which DNS servers are being used 
+  // and determines whether those servers are managed by CrowdStrike Falcon sensors, providing 
+  // critical visibility into DNS security posture and potential unauthorized DNS usage.
+  //
+  // CORRELATION METHODOLOGY:
+  // The analysis correlates RespondingDnsServer (from DNS events) with LocalAddressIP4 
+  // (from aid_master_main.csv) using the match() function to determine if DNS servers are 
+  // Falcon-managed infrastructure. This correlation uses IPv4 address matching to establish 
+  // management relationships between DNS servers and monitored endpoints.
+  //
+  // ⚠️  IMPORTANT LIMITATION - IPv4 Address Overlapping:
+  // In environments with overlapping IPv4 address spaces (NAT, multiple network segments, 
+  // VPNs, or duplicate private IP ranges), this correlation may produce FALSE POSITIVES 
+  // regarding management status. The same IP address (e.g., 192.168.1.10) could exist in 
+  // multiple network segments - one managed by Falcon and another external/unmanaged. This 
+  // could incorrectly classify external DNS servers as "Managed" or vice versa.
+  //
+  // RECOMMENDED MITIGATION:
+  // • Validate results against known network topology and IP allocation schemes
+  // • Cross-reference with additional context fields (ComputerName, MachineDomain)
+  // • Consider network segmentation and NAT implications in your environment
+  // • Implement additional correlation constraints using globalConstraints parameter
+  // • Use correlate() function with multiple field constraints for more precise matching
+  //
+  // USE CASES:
+  // • DNS Security Assessment: Identify hosts using unmanaged external DNS servers that may
+  //   bypass corporate security controls and DNS filtering policies
+  // • Shadow IT Detection: Discover unauthorized DNS infrastructure usage that could indicate
+  //   malware C2 communication or data exfiltration attempts via DNS tunneling
+  // • Compliance Monitoring: Validate adherence to corporate DNS policies and identify
+  //   deviations from approved DNS server configurations
+  // • Threat Hunting: Detect potential DNS hijacking, rogue DNS servers, or compromised
+  //   hosts using suspicious external DNS resolution services
+  // • Risk Prioritization: Categorize DNS server usage by risk level to focus security
+  //   team attention on the highest priority threats and policy violations
+  //
+  // BENEFITS:
+  // • Comprehensive DNS server management visibility with Falcon correlation analysis
+  // • Automated risk scoring based on DNS server categories and management status
+  // • Enhanced detection of unauthorized external DNS usage patterns
+  // • Streamlined security investigation workflow with detailed host and process context
+  // ═══════════════════════════════════════════════════════════════════════════════
+  
+  /* Initial event filtering: Target successful DNS requests from dns.exe processes
+     Following LogScale best practices by filtering on tagged fields first for optimal performance */
+  #event_simpleName = "DnsRequest" 
+  | ContextBaseFileName = "dns.exe" 
+  | QueryStatus = "0"    // Filter for successful DNS queries only
+  
+  /* Apply user-defined filters with wildcard support for flexible domain and IP targeting
+     These parameters allow security analysts to focus on specific domains or IP ranges of interest */
+  | FirstIP4Record =~ wildcard(?{IP4RecordInput="*"})    // Filter for events with IPv4 records using user parameter
+  | DomainName =~ wildcard(?{DomainNameInput="*"})       // Filter for specific domains using wildcard matching
+  
+  /* Validate and filter DNS server addresses to ensure meaningful analysis
+     Exclude loopback addresses and empty values while validating IPv4 format */
+  | RespondingDnsServer = *
+  | RespondingDnsServer != ""
+  | RespondingDnsServer != "127.0.0.1"    // Exclude localhost DNS queries
+  | cidr(RespondingDnsServer, subnet="0.0.0.0/0")    // Validate IPv4 addresses only using CIDR function
+  
+  /* Field renaming for clarity and collision avoidance during correlation
+     Prefix DNS-related fields to prevent conflicts with aid_master_main.csv fields */
+  | rename(field="aid", as="DNSaid")
+  | rename(field="ContextProcessId", as="DNSContextProcessId") 
+  | rename(field="ComputerName", as="DNSComputerName")
+  
+  /* Select relevant fields for analysis and optimize query performance
+     Following best practice of selecting only required fields before grouping operations */
+  | select([
+      DNSaid, 
+      DNSContextProcessId, 
+      DNSComputerName, 
+      LocalAddressIP4, 
+      DomainName, 
+      FirstIP4Record, 
+      RespondingDnsServer
+  ])
+  
+  /* Group by key identifying fields to create unique DNS resolution records
+     This deduplication ensures each unique DNS resolution context is analyzed once */
+  | groupBy([
+      DNSaid, 
+      DNSContextProcessId, 
+      DNSComputerName, 
+      LocalAddressIP4, 
+      DomainName, 
+      FirstIP4Record, 
+      RespondingDnsServer
+  ])
+  
+  /* PRIMARY CORRELATION: DNS Server to Falcon Management Status
+     CORRELATION LOGIC: RespondingDnsServer <-> LocalAddressIP4 (from aid_master_main.csv)
+     
+     ⚠️  IPv4 OVERLAPPING RISK ASSESSMENT:
+     This correlation matches RespondingDnsServer IP addresses with LocalAddressIP4 entries
+     in the Falcon aid_master_main.csv file to determine management status. However, in 
+     environments with:
+     • NAT/PAT implementations
+     • Multiple network segments using same private IP ranges
+     • VPN overlays with duplicate addressing
+     • Multi-tenant environments with IP reuse
+     
+     The same IPv4 address may exist in multiple contexts, potentially causing:
+     • FALSE POSITIVES: External DNS servers incorrectly marked as "Managed"
+     • FALSE NEGATIVES: Managed DNS servers incorrectly marked as "UnManaged"*/
+  
+  | match(
+      file="aid_master_main.csv", 
+      field=RespondingDnsServer, 
+      column=LocalAddressIP4, 
+      include=[aid, ComputerName, LocalAddressIP4], 
+      strict=false    // Allow non-matching events to pass through for complete visibility
+  )
+  
+  /* Determine DNS server management status based on Falcon correlation results
+     Managed servers indicate internal infrastructure under Falcon protection */
+  | case {
+      aid = * | management_status := "Managed";      // DNS server found in Falcon infrastructure
+      * | management_status := "UnManaged"           // External or unmonitored DNS server
+  }
+  
+  /* Categorize DNS servers by type for enhanced security risk assessment
+     This classification helps prioritize security attention and policy enforcement */
+  | case {
+      // Major public DNS providers - generally trusted but may bypass corporate filtering
+      in(field="RespondingDnsServer", values=[
+          "8.8.8.8", "8.8.4.4",           // Google DNS
+          "1.1.1.1", "1.0.0.1",           // Cloudflare DNS
+          "208.67.222.222", "208.67.220.220"  // OpenDNS
+      ]) | dns_category := "Major Public DNS";
+      
+      // Internal/private IP ranges - should be managed infrastructure
+      cidr(RespondingDnsServer, subnet=[
+          "127.0.0.1",         // Loopback (additional check)
+          "10.0.0.0/8",        // RFC1918 private range
+          "172.16.0.0/12",     // RFC1918 private range  
+          "192.168.0.0/16"     // RFC1918 private range
+      ]) | dns_category := "Internal/Private";
+      
+      // All other external DNS servers - highest risk category
+      * | dns_category := "External/Unknown"
+  }
+  
+  /* Calculate risk score for security prioritization and automated alerting
+     Higher scores indicate greater security risk requiring immediate attention */
+  | case {
+      // Critical risk: Unmanaged external DNS servers of unknown origin
+      management_status = "UnManaged" AND dns_category = "External/Unknown" | risk_score := 3;
+      
+      // Medium risk: Unmanaged servers that aren't major public providers  
+      management_status = "UnManaged" AND dns_category != "Major Public DNS" | risk_score := 2;
+      
+      // Low risk: Managed infrastructure or trusted public DNS providers
+      management_status = "Managed" OR dns_category = "Major Public DNS" | risk_score := 1;
+      
+      // Minimal risk: All other scenarios
+      * | risk_score := 0
+  }
+  
+  /* Display comprehensive analysis results for security investigation and reporting
+     Ordered by fields most relevant for security analysis and incident response */
+  | table([
+      DNSComputerName,      // Source host making DNS queries
+      LocalAddressIP4,      // Local IP of querying host  
+      DomainName,           // Target domain being resolved
+      FirstIP4Record,       // Resolved IP address
+      RespondingDnsServer,  // DNS server used for resolution
+      ComputerName,         // Falcon-managed server name (if correlated)
+      LocalAddressIP4,      // Falcon-managed server IP (if correlated)
+      management_status,    // Managed vs UnManaged classification
+      dns_category,         // DNS server category classification
+      risk_score,           // Calculated security risk score
+      aid                   // Falcon Agent ID (if correlated)
+  ], limit=max)
+
+# Explanation of the query.
+# Using the YAML block scalar `|` allows for multi-line strings.
+# Uses markdown for formatting on the webpage.
+explanation: |
+  USE CASES:
+   • DNS Security Assessment: Identify hosts using unmanaged external DNS servers that may bypass corporate security controls and DNS filtering policies
+   • Shadow IT Detection: Discover unauthorized DNS infrastructure usage that could indicate malware C2 communication or data exfiltration attempts via DNS tunneling
+   • Compliance Monitoring: Validate adherence to corporate DNS policies and identify deviations from approved DNS server configurations
+   • Threat Hunting: Detect potential DNS hijacking, rogue DNS servers, or compromised hosts using suspicious external DNS resolution services
+   • Risk Prioritization: Categorize DNS server usage by risk level to focus security team attention on the highest priority threats and policy violations

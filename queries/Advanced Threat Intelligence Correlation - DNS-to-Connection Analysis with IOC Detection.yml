@@ -1,0 +1,367 @@
+# --- Query Metadata ---
+# Human-readable name for the query. Will be displayed as the title.
+name: Advanced Threat Intelligence Correlation - DNS-to-Connection Analysis with IOC Detection
+
+# Description of what the query does and its purpose.
+# Using the YAML block scalar `|` allows for multi-line strings.
+description: |
+  This security analytics query performs multi-layered threat detection by correlating suspicious DNS requests with subsequent network connections, enriched with comprehensive IOC (Indicator of Compromise) intelligence. The query identifies potential malicious activity patterns by analyzing the behavioral sequence of DNS resolution followed by network connection attempts, while simultaneously checking domains and IP addresses against CrowdStrike's IOC database for known threat indicators.
+
+# The author or team that created the query.
+author: Marcos Ferreira
+
+# The required log sources to run this query successfully in Next-Gen SIEM.
+# This will be displayed in the UI to inform the user.
+log_sources:
+  - Endpoint
+
+# The CrowdStrike modules required to run this query.
+cs_required_modules:
+  - Insight
+
+# Tags for filtering and categorization.
+# Include relevant techniques, tactics, or platforms.
+tags:
+  - Hunting
+
+# --- Query Content ---
+# The actual CrowdStrike Query Language (CQL) code.
+# Using the YAML block scalar `|` allows for multi-line strings.
+cql: |
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // Advanced Threat Intelligence Correlation - DNS-to-Connection Analysis with IOC Detection
+  // ═══════════════════════════════════════════════════════════════════════════════
+  //
+  // DESCRIPTION:
+  // This security analytics query performs multi-layered threat detection by correlating
+  // suspicious DNS requests with subsequent network connections, enriched with comprehensive IOC
+  // (Indicator of Compromise) intelligence. The query identifies potential malicious activity 
+  // patterns by analyzing the behavioral sequence of DNS resolution followed by network connection
+  // attempts, while simultaneously checking domains and IP addresses against CrowdStrike's IOC
+  // database for known threat indicators.
+  //
+  // CORRELATION METHODOLOGY:
+  // 1. Creates dynamic lookup table from historical SuspiciousDnsRequest events
+  // 2. Correlates DNS queries with NetworkConnectIP4 events using process context
+  // 3. Performs triple IOC validation: domain names, resolved IPs, and connection destinations
+  // 4. Analyzes timing patterns between DNS resolution and network connection attempts
+  // 5. Applies comprehensive risk scoring based on behavioral patterns and IOC detections
+  //
+  // USE CASES:
+  // • Advanced Persistent Threat (APT) Detection: Identify sophisticated attack patterns where
+  //   malicious domains are resolved and immediately accessed by compromised processes
+  // • Malware C2 Communication Analysis: Detect command and control infrastructure usage by
+  //   correlating DNS-based domain generation algorithms with subsequent connections
+  // • Phishing Campaign Investigation: Track email-based attacks where malicious URLs are
+  //   resolved via DNS and accessed within short timeframes
+  // • Threat Hunting Operations: Proactive identification of IOC-based threats combined with
+  //   suspicious behavioral patterns across the network infrastructure
+  // • Incident Response Enhancement: Comprehensive threat context for security analysts during
+  //   incident investigation and forensic analysis workflows
+  //
+  // BENEFITS:
+  // • Multi-dimensional threat detection combining behavioral analysis with threat intelligence
+  // • Automated risk prioritization with IOC-enhanced scoring (1-5 scale)
+  // • Advanced threat categorization (APT, Ransomware, C2, Criminal Activity)
+  // • Comprehensive timing analysis for attack sequence understanding
+  // • Flexible parameter-based filtering for targeted threat hunting campaigns
+  // ═══════════════════════════════════════════════════════════════════════════════
+  
+  /* Phase 1: Dynamic Threat Baseline Creation
+     Create lookup table from historical suspicious DNS requests for correlation analysis
+     Supports flexible filtering via user parameters for targeted threat hunting */
+  defineTable(query={
+      #event_simpleName = SuspiciousDnsRequest 
+      | aid =~ wildcard(?{aid="*"})                    // Filter by Agent ID using user parameter
+      | ComputerName =~ wildcard(?{ComputerName="*"}) // Filter by hostname using user parameter
+      | DomainName =~ wildcard(?{DomainName="*"})     // Filter by domain pattern using user parameter
+  }, include=[DomainName, aid], name="SuspiciousDnsRequest")
+  
+  /* Phase 2: Advanced DNS-to-Connection Correlation Analysis
+     Multi-stage correlation identifying suspicious DNS resolution followed by network connections
+     Enhanced with comprehensive IOC detection and behavioral timing analysis */
+  | correlate(
+      DnsQuery: {
+          /* Initial DNS Query Event Filtering - Following LogScale best practices with tagged fields first */
+          #event_simpleName = "DnsRequest" 
+          | aid =~ wildcard(?{aid="*"})                        // Agent ID parameter filtering
+          | ComputerName =~ wildcard(?{ComputerName="*"})     // Computer name parameter filtering
+          | DomainName =~ wildcard(?{DomainName="*"})         // Domain name parameter filtering
+          | ContextBaseFileName =~ wildcard(?{FileName="*"})  // Process filename parameter filtering
+          | FirstIP4Record =~ wildcard(?{IPv4="*"})           // IPv4 address parameter filtering
+          
+          /* Suspicious DNS Baseline Correlation - Match against historical suspicious patterns */
+          | match(
+              file="SuspiciousDnsRequest", 
+              field=[DomainName, aid], 
+              column=[DomainName, aid]
+          )
+          
+          /* Private IP Address Exclusion - Comprehensive RFC-based filtering for external threat focus
+             Excludes all internal/private IP ranges to focus analysis on external threat infrastructure */
+          | !cidr(FirstIP4Record, subnet=[
+              "0.0.0.0/8",          // RFC791 - Reserved address space
+              "10.0.0.0/8",         // RFC1918 - Private class A range
+              "100.64.0.0/10",      // RFC6598 - Carrier-grade NAT range
+              "127.0.0.0/8",        // RFC1122 - Loopback address range
+              "169.254.0.0/16",     // RFC3927 - Link-local address range
+              "172.16.0.0/12",      // RFC1918 - Private class B range
+              "192.0.0.0/24",       // RFC6890 - IANA special use range
+              "192.0.0.0/29",       // RFC7335 - IPv4 service continuity
+              "192.0.0.8/32",       // RFC7600 - IPv4 dummy address
+              "192.0.0.9/32",       // RFC7723 - Port control protocol anycast
+              "192.0.0.10/32",      // RFC8155 - Traversal using relays around NAT anycast
+              "192.0.0.170/32",     // RFC8880 - Special use top level domain
+              "192.0.0.171/32",     // RFC7050 - Discovery of the IPv6 prefix
+              "192.0.2.0/24",       // RFC5737 - Documentation range TEST-NET-1
+              "192.31.196.0/24",    // RFC7535 - AS112 redirection using DNAME
+              "192.52.193.0/24",    // RFC7450 - Automatic multicast tunneling
+              "192.88.99.0/24",     // RFC7526 - Enhanced interior gateway routing protocol
+              "192.168.0.0/16",     // RFC1918 - Private class C range
+              "192.175.48.0/24",    // RFC7534 - Dynamic host configuration protocol option
+              "198.18.0.0/15",      // RFC2544 - Benchmarking methodology
+              "198.51.100.0/24",    // RFC5737 - Documentation range TEST-NET-2
+              "203.0.113.0/24",     // RFC5737 - Documentation range TEST-NET-3
+              "240.0.0.0/4",        // RFC1112 - Reserved multicast range
+              "255.255.255.255/32"  // RFC8190 - Limited broadcast address
+          ])
+          
+          /* Primary IOC Detection: Domain Name Intelligence Lookup
+             Check queried domains against CrowdStrike IOC database using low confidence threshold
+             for comprehensive threat detection coverage during correlation analysis */
+          | ioc:lookup(
+              field=DomainName, 
+              type="domain", 
+              confidenceThreshold="low", 
+              prefix="domain_ioc"
+          )
+          
+          /* Primary IOC Detection: Resolved IP Address Intelligence Lookup
+             Validate resolved IP addresses against known malicious infrastructure indicators
+             using low confidence threshold for maximum threat detection sensitivity */
+          | ioc:lookup(
+              field=FirstIP4Record, 
+              type="ip_address", 
+              confidenceThreshold="low", 
+              prefix="ip_ioc"
+          )
+          
+      } include: [
+          aid, ComputerName, ContextBaseFileName, ContextProcessId, DomainName, 
+          FirstIP4Record, RespondingDnsServer, @timestamp,
+          domain_ioc.detected, domain_ioc[0].indicator, domain_ioc[0].labels, domain_ioc[0].malicious_confidence,
+          ip_ioc.detected, ip_ioc[0].indicator, ip_ioc[0].labels, ip_ioc[0].malicious_confidence
+      ],
+      
+      NetworkConnection: {
+          /* Network Connection Event Filtering - Correlate with DNS query events */
+          #event_simpleName = "NetworkConnectIP4" 
+          | aid =~ wildcard(?{aid="*"})                        // Agent ID parameter filtering
+          | ComputerName =~ wildcard(?{ComputerName="*"})     // Computer name parameter filtering
+          | ContextBaseFileName =~ wildcard(?{FileName="*"})  // Process filename parameter filtering
+          | RemoteIP =~ wildcard(?{IPv4="*"})                 // Remote IP parameter filtering
+          
+          /* Cross-Event Field Correlation - Link DNS resolution with network connection
+             Uses field correlation matches (<=> operator) to ensure precise event correlation */
+          | RemoteIP <=> DnsQuery.FirstIP4Record      // DNS resolved IP must match connection destination
+          | ContextProcessId <=> DnsQuery.ContextProcessId  // Same process context for both events
+          
+          /* Private IP Address Exclusion - Double validation for network connection destinations
+             Ensures no internal network connections are included in threat analysis */
+          | !cidr(RemoteIP, subnet=[
+              "0.0.0.0/8",          // RFC791 - Reserved address space
+              "10.0.0.0/8",         // RFC1918 - Private class A range
+              "100.64.0.0/10",      // RFC6598 - Carrier-grade NAT range
+              "127.0.0.0/8",        // RFC1122 - Loopback address range
+              "169.254.0.0/16",     // RFC3927 - Link-local address range
+              "172.16.0.0/12",      // RFC1918 - Private class B range
+              "192.0.0.0/24",       // RFC6890 - IANA special use range
+              "192.0.0.0/29",       // RFC7335 - IPv4 service continuity
+              "192.0.0.8/32",       // RFC7600 - IPv4 dummy address
+              "192.0.0.9/32",       // RFC7723 - Port control protocol anycast
+              "192.0.0.10/32",      // RFC8155 - Traversal using relays around NAT anycast
+              "192.0.0.170/32",     // RFC8880 - Special use top level domain
+              "192.0.0.171/32",     // RFC7050 - Discovery of the IPv6 prefix
+              "192.0.2.0/24",       // RFC5737 - Documentation range TEST-NET-1
+              "192.31.196.0/24",    // RFC7535 - AS112 redirection using DNAME
+              "192.52.193.0/24",    // RFC7450 - Automatic multicast tunneling
+              "192.88.99.0/24",     // RFC7526 - Enhanced interior gateway routing protocol
+              "192.168.0.0/16",     // RFC1918 - Private class C range
+              "192.175.48.0/24",    // RFC7534 - Dynamic host configuration protocol option
+              "198.18.0.0/15",      // RFC2544 - Benchmarking methodology
+              "198.51.100.0/24",    // RFC5737 - Documentation range TEST-NET-2
+              "203.0.113.0/24",     // RFC5737 - Documentation range TEST-NET-3
+              "240.0.0.0/4",        // RFC1112 - Reserved multicast range
+              "255.255.255.255/32"  // RFC8190 - Limited broadcast address
+          ])
+          
+          /* Secondary IOC Detection: Connection Destination Verification
+             Perform additional IOC validation on actual connection destination IP addresses
+             for comprehensive threat intelligence coverage and validation */
+          | ioc:lookup(
+              field=RemoteIP, 
+              type="ip_address", 
+              confidenceThreshold="low", 
+              prefix="connection_ioc"
+          )
+          
+      } include: [
+          aid, ComputerName, ContextBaseFileName, ContextProcessId, RemoteIP, RemotePort, 
+          LocalIP, LocalPort, @timestamp,
+          connection_ioc.detected, connection_ioc[0].indicator, connection_ioc[0].labels, connection_ioc[0].malicious_confidence
+      ],
+      
+      // sequence=true,           // Optional: Uncomment to enforce DNS-before-connection sequence
+      within=5m,                  // Connection must occur within 5 minutes of DNS resolution
+      globalConstraints=[aid]     // Ensure both events occur on the same endpoint for correlation accuracy
+  )
+  
+  /* Phase 3: Behavioral Analysis and Timing Characterization
+     Calculate and categorize timing patterns between DNS resolution and network connection */
+  | eval(connection_delay_seconds = (NetworkConnection.@timestamp - DnsQuery.@timestamp) / 1000)
+  
+  /* Connection Speed Categorization - Classify timing patterns for behavioral analysis */
+  | case {
+      connection_delay_seconds <= 10  | connection_speed := "Immediate";  // 0-10 seconds: Automated/malware behavior
+      connection_delay_seconds <= 60  | connection_speed := "Fast";       // 11-60 seconds: Scripted activity
+      connection_delay_seconds <= 300 | connection_speed := "Normal";     // 1-5 minutes: Human-like interaction
+      *                               | connection_speed := "Delayed"      // >5 minutes: Background/scheduled activity
+  }
+  
+  /* Phase 4: Multi-Source IOC Threat Assessment
+     Consolidate threat intelligence from all IOC detection points for unified threat status */
+  | case {
+      domain_ioc.detected = true OR ip_ioc.detected = true OR connection_ioc.detected = true | ioc_threat_detected := "YES";
+      *                                                                                      | ioc_threat_detected := "NO"
+  }
+  
+  /* IOC Confidence Consolidation - Extract highest malicious confidence across all IOC sources
+     Following LogScale best practices for conditional evaluation with nested case statements */
+  | case {
+      domain_ioc.detected = true AND ip_ioc.detected = true AND connection_ioc.detected = true | 
+          ioc_max_confidence := coalesce([domain_ioc[0].malicious_confidence, ip_ioc[0].malicious_confidence, connection_ioc[0].malicious_confidence]);
+      domain_ioc.detected = true AND ip_ioc.detected = true | 
+          ioc_max_confidence := coalesce([domain_ioc[0].malicious_confidence, ip_ioc[0].malicious_confidence]);
+      domain_ioc.detected = true AND connection_ioc.detected = true | 
+          ioc_max_confidence := coalesce([domain_ioc[0].malicious_confidence, connection_ioc[0].malicious_confidence]);
+      ip_ioc.detected = true AND connection_ioc.detected = true | 
+          ioc_max_confidence := coalesce([ip_ioc[0].malicious_confidence, connection_ioc[0].malicious_confidence]);
+      domain_ioc.detected = true | 
+          ioc_max_confidence := domain_ioc[0].malicious_confidence;
+      ip_ioc.detected = true | 
+          ioc_max_confidence := ip_ioc[0].malicious_confidence;
+      connection_ioc.detected = true | 
+          ioc_max_confidence := connection_ioc[0].malicious_confidence;
+      * | 
+          ioc_max_confidence := "none"
+  }
+  
+  /* Phase 5: Advanced Risk Scoring Algorithm
+     Multi-factor risk assessment incorporating IOC detections and behavioral timing patterns */
+  | case {
+      // Critical Risk (Level 5): IOC-confirmed threats with immediate connection patterns
+      ioc_threat_detected = "YES" AND connection_speed = "Immediate" | 
+          risk_score := 5;
+      
+      // High Risk (Level 4): IOC-confirmed threats with fast connection timing
+      ioc_threat_detected = "YES" AND connection_speed = "Fast" | 
+          risk_score := 4;
+      
+      // Medium-High Risk (Level 3): Immediate web protocol access without IOC confirmation
+      ioc_threat_detected = "NO" AND connection_speed = "Immediate" AND 
+      (NetworkConnection.RemotePort="443" OR NetworkConnection.RemotePort="80" OR 
+       NetworkConnection.RemotePort="8080" OR NetworkConnection.RemotePort="8443") | 
+          risk_score := 3;
+      
+      // Medium Risk (Level 2): Fast connections to non-standard ports without IOC detection
+      ioc_threat_detected = "NO" AND connection_speed = "Fast" AND 
+      not (NetworkConnection.RemotePort="443" OR NetworkConnection.RemotePort="80" OR 
+           NetworkConnection.RemotePort="53" OR NetworkConnection.RemotePort="22") | 
+          risk_score := 2;
+      
+      // Low Risk (Level 1): Normal timing patterns without IOC detection
+      ioc_threat_detected = "NO" AND connection_speed = "Normal" | 
+          risk_score := 1;
+      
+      // Minimal Risk (Level 0): All other scenarios
+      * | 
+          risk_score := 0
+  }
+  
+  /* Phase 6: Threat Intelligence Categorization
+     Advanced threat classification based on IOC label analysis using separate case statements
+     Following LogScale best practices to avoid complex OR operations in case conditions */
+  
+  /* Create individual threat type indicators for cleaner categorization logic */
+  | case {
+      domain_ioc[0].labels =~ /ThreatType\/Targeted|Actor\/.*/ | apt_indicator := "true";
+      ip_ioc[0].labels =~ /ThreatType\/Targeted|Actor\/.*/ | apt_indicator := "true";
+      connection_ioc[0].labels =~ /ThreatType\/Targeted|Actor\/.*/ | apt_indicator := "true";
+      * | apt_indicator := "false"
+  }
+  
+  | case {
+      domain_ioc[0].labels =~ /ThreatType\/Ransomware|Malware\/.*/ | ransomware_indicator := "true";
+      ip_ioc[0].labels =~ /ThreatType\/Ransomware|Malware\/.*/ | ransomware_indicator := "true";
+      connection_ioc[0].labels =~ /ThreatType\/Ransomware|Malware\/.*/ | ransomware_indicator := "true";
+      * | ransomware_indicator := "false"
+  }
+  
+  | case {
+      domain_ioc[0].labels =~ /KillChain\/C2|IPAddressType\/AdversaryControlled/ | c2_indicator := "true";
+      ip_ioc[0].labels =~ /KillChain\/C2|IPAddressType\/AdversaryControlled/ | c2_indicator := "true";
+      connection_ioc[0].labels =~ /KillChain\/C2|IPAddressType\/AdversaryControlled/ | c2_indicator := "true";
+      * | c2_indicator := "false"
+  }
+  
+  | case {
+      domain_ioc[0].labels =~ /ThreatType\/Criminal|ThreatType\/TargetedCrimeware/ | criminal_indicator := "true";
+      ip_ioc[0].labels =~ /ThreatType\/Criminal|ThreatType\/TargetedCrimeware/ | criminal_indicator := "true";
+      connection_ioc[0].labels =~ /ThreatType\/Criminal|ThreatType\/TargetedCrimeware/ | criminal_indicator := "true";
+      * | criminal_indicator := "false"
+  }
+  
+  /* Final Threat Categorization - Prioritized classification based on threat type indicators */
+  | case {
+      apt_indicator = "true"        | threat_category := "APT/Nation-State";
+      ransomware_indicator = "true" | threat_category := "Ransomware/Malware";
+      c2_indicator = "true"         | threat_category := "C2 Infrastructure";
+      criminal_indicator = "true"   | threat_category := "Criminal Activity";
+      ioc_threat_detected = "YES"   | threat_category := "Suspicious Activity";
+      *                             | threat_category := "Behavioral Analysis Only"
+  }
+  
+  /* Phase 7: Comprehensive Results Display
+     Security investigation table with comprehensive threat intelligence and behavioral context
+     Ordered by timestamp for chronological incident analysis and response workflows */
+  | table([
+      DnsQuery.ComputerName,              // Source hostname for incident response
+      DnsQuery.DomainName,                // Queried domain for threat analysis
+      DnsQuery.FirstIP4Record,            // DNS-resolved IP address
+      NetworkConnection.RemoteIP,         // Actual connection destination IP
+      NetworkConnection.RemotePort,       // Connection destination port
+      NetworkConnection.ContextBaseFileName, // Process responsible for connection
+      connection_delay_seconds,           // Timing analysis for behavioral patterns
+      connection_speed,                   // Categorized connection speed classification
+      ioc_threat_detected,               // Unified IOC threat detection status
+      ioc_max_confidence,                // Highest malicious confidence across all IOCs
+      threat_category,                   // Threat intelligence-based categorization
+      risk_score,                        // Multi-factor risk assessment (0-5 scale)
+      domain_ioc.detected,               // Domain-specific IOC detection flag
+      ip_ioc.detected,                   // IP address-specific IOC detection flag
+      connection_ioc.detected,           // Connection destination IOC detection flag
+      DnsQuery.@timestamp,               // DNS query timestamp for timeline analysis
+      NetworkConnection.@timestamp,      // Connection timestamp for timeline analysis
+      DnsQuery.aid                       // Agent ID for endpoint correlation
+  ], sortby=DnsQuery.@timestamp, order=desc, limit=max)
+
+# Explanation of the query.
+# Using the YAML block scalar `|` allows for multi-line strings.
+# Uses markdown for formatting on the webpage.
+explanation: |
+  USE CASES:
+   • Advanced Persistent Threat (APT) Detection: Identify sophisticated attack patterns where malicious domains are resolved and immediately accessed by compromised processes
+   • Malware C2 Communication Analysis: Detect command and control infrastructure usage by correlating DNS-based domain generation algorithms with subsequent connections
+   • Phishing Campaign Investigation: Track email-based attacks where malicious URLs are resolved via DNS and accessed within short timeframes
+   • Threat Hunting Operations: Proactive identification of IOC-based threats combined with suspicious behavioral patterns across the network infrastructure
+   • Incident Response Enhancement: Comprehensive threat context for security analysts during incident investigation and forensic analysis workflows

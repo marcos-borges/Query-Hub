@@ -1,0 +1,135 @@
+# --- Query Metadata ---
+# Human-readable name for the query. Will be displayed as the title.
+name: External DNS Server Analysis - Host Distribution and Security Monitoring
+
+# Description of what the query does and its purpose.
+# Using the YAML block scalar `|` allows for multi-line strings.
+description: |
+  This query analyzes DNS resolution patterns by identifying which external DNS servers are being used across the organization and how many unique hosts are querying each server. It filters out internal/private DNS infrastructure to focus on external DNS usage patterns, supporting both IPv4 and IPv6 environments.
+
+# The author or team that created the query.
+author: Marcos Ferreira
+
+# The required log sources to run this query successfully in Next-Gen SIEM.
+# This will be displayed in the UI to inform the user.
+log_sources:
+  - Endpoint
+
+# The CrowdStrike modules required to run this query.
+cs_required_modules:
+  - Insight
+
+# Tags for filtering and categorization.
+# Include relevant techniques, tactics, or platforms.
+tags:
+  - Hunting
+
+# --- Query Content ---
+# The actual CrowdStrike Query Language (CQL) code.
+# Using the YAML block scalar `|` allows for multi-line strings.
+cql: |
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // External DNS Server Analysis - Host Distribution and Security Monitoring
+  // ═══════════════════════════════════════════════════════════════════════════════
+  //
+  // DESCRIPTION:
+  // This query analyzes DNS resolution patterns by identifying which external DNS 
+  // servers are being used across the organization and how many unique hosts are 
+  // querying each server. It filters out internal/private DNS infrastructure to 
+  // focus on external DNS usage patterns, supporting both IPv4 and IPv6 environments.
+  //
+  // USE CASES:
+  // • DNS Security Monitoring: Identify unauthorized or suspicious external DNS 
+  //   servers that may indicate DNS hijacking, malware C2 communication, or 
+  //   data exfiltration attempts
+  // • Network Policy Compliance: Monitor adherence to corporate DNS policies and 
+  //   detect hosts using non-approved external DNS servers (Google, Cloudflare, etc.)
+  // • DNS Performance Analysis: Understand DNS server distribution to optimize 
+  //   network performance and identify potential bottlenecks
+  // • Threat Hunting: Detect anomalous DNS server usage patterns that could 
+  //   indicate compromise or policy violations
+  // • Infrastructure Visibility: Gain comprehensive view of external DNS dependencies
+  //   across the organization for risk assessment and disaster recovery planning
+  //
+  // BENEFITS:
+  // • Comprehensive external DNS server inventory with host distribution metrics
+  // • Early detection of DNS-based security threats and policy violations
+  // • Enhanced network visibility for performance optimization and capacity planning
+  // • Support for both IPv4 and IPv6 DNS infrastructures
+  // ═══════════════════════════════════════════════════════════════════════════════
+  
+  // Query to analyze external DNS server usage patterns across organizational hosts
+  #repo = "base_sensor" #event_simpleName = "DnsRequest"
+  
+  // Filter for successful DNS queries with valid IP records (IPv4 or IPv6)
+  | QueryStatus = 0
+  | (IP4Records = * OR IP6Records = *)
+  | (IP4Records != "" OR IP6Records != "")
+  | DomainName != ""
+  | RespondingDnsServer != ""
+  
+  /* Filter out internal/private DNS servers using comprehensive CIDR ranges
+     This ensures analysis focuses only on external DNS infrastructure usage
+     Covers both IPv4 (RFC1918, RFC3927, etc.) and IPv6 (ULA, link-local, etc.) */
+  | !cidr(RespondingDnsServer, subnet=[
+      // IPv4 private/internal ranges
+      "10.0.0.0/8",          // RFC1918 private range
+      "172.16.0.0/12",       // RFC1918 private range  
+      "192.168.0.0/16",      // RFC1918 private range
+      "127.0.0.0/8",         // RFC1122 loopback
+      "169.254.0.0/16",      // RFC3927 link-local
+      "100.64.0.0/10",       // RFC6598 carrier-grade NAT
+      "0.0.0.0/8",           // RFC791 reserved
+      "192.0.0.0/24",        // RFC6890 IANA special use
+      "192.0.2.0/24",        // RFC5737 documentation/test addresses
+      "198.51.100.0/24",     // RFC5737 documentation/test addresses  
+      "203.0.113.0/24",      // RFC5737 documentation/test addresses
+      "240.0.0.0/4",         // RFC1112 reserved multicast
+      "255.255.255.255/32",  // RFC8190 limited broadcast
+      
+      // IPv6 private/internal ranges
+      "::1/128",             // IPv6 loopback
+      "fe80::/10",           // IPv6 link-local
+      "fc00::/7",            // IPv6 unique local addresses (ULA)
+      "fd00::/8",            // IPv6 unique local addresses (ULA) - commonly used subset
+      "ff00::/8",            // IPv6 multicast
+      "2001:db8::/32",       // IPv6 documentation addresses
+      "::/128",              // IPv6 unspecified address
+      "::ffff:0:0/96",       // IPv4-mapped IPv6 addresses
+      "64:ff9b::/96",        // IPv4/IPv6 translation (RFC6052)
+      "2001::/32",           // IPv6 teredo tunneling
+      "2001:2::/48",         // IPv6 benchmarking methodology
+      "2001:10::/28"         // IPv6 ORCHID (Overlay Routable Cryptographic Hash IDs)
+  ])
+  
+  /* Group by external DNS server and count unique hosts using each server
+     This provides visibility into DNS server adoption patterns and potential 
+     security risks from unauthorized external DNS usage */
+  | groupBy(RespondingDnsServer, function=[count(field=aid, as=total_hosts, distinct=true)])
+  
+  // Add DNS server analysis and categorization for enhanced security context
+  | case {
+      // Common public DNS providers (for reference and monitoring)
+      in(field=RespondingDnsServer,values=["8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "208.67.222.222", "208.67.220.220"]) | dns_provider := "Major Public DNS";
+      // IPv6 public DNS servers
+      in(field=RespondingDnsServer,values=["2001:4860:4860::8888", "2001:4860:4860::8844", "2606:4700:4700::1111", "2606:4700:4700::1001"]) | dns_provider := "Major Public DNS (IPv6)";
+      * | dns_provider := "Other/Unknown"
+  }
+  
+  // Display comprehensive results for security analysis and policy enforcement
+  | table([
+      RespondingDnsServer,
+      dns_provider,
+      total_hosts
+  ], sortby=total_hosts, order=desc, limit=100)
+
+# Explanation of the query.
+# Using the YAML block scalar `|` allows for multi-line strings.
+# Uses markdown for formatting on the webpage.
+explanation: |
+  USE CASES:
+   • DNS Security Monitoring: Identify unauthorized or suspicious external DNS servers that may indicate DNS hijacking, malware C2 communication, or data exfiltration attempts
+   • Network Policy Compliance: Monitor adherence to corporate DNS policies and detect hosts using non-approved external DNS servers (Google, Cloudflare, etc.)
+   • DNS Performance Analysis: Understand DNS server distribution to optimize network performance and identify potential bottlenecks
+   • Threat Hunting: Detect anomalous DNS server usage patterns that could  indicate compromise or policy violations
+   • Infrastructure Visibility: Gain comprehensive view of external DNS dependencies across the organization for risk assessment and disaster recovery planning

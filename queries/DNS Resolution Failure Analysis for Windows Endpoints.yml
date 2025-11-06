@@ -1,0 +1,277 @@
+# --- Query Metadata ---
+# Human-readable name for the query. Will be displayed as the title.
+name: DNS Resolution Failure Analysis for Windows Endpoints
+
+# Description of what the query does and its purpose.
+# Using the YAML block scalar `|` allows for multi-line strings.
+description: |
+  This query analyzes DNS request failures on Windows systems by filtering out successful queries (QueryStatus = 0) and providing human-readable error codes and descriptions. It helps identify DNS infrastructure issues, DNS security events, network connectivity problems, and potential DNS-based attacks.
+
+# The author or team that created the query.
+author: Marcos Ferreira
+
+# The required log sources to run this query successfully in Next-Gen SIEM.
+# This will be displayed in the UI to inform the user.
+log_sources:
+  - Endpoint
+
+# The CrowdStrike modules required to run this query.
+cs_required_modules:
+  - Insight
+
+# Tags for filtering and categorization.
+# Include relevant techniques, tactics, or platforms.
+tags:
+  - Hunting
+
+# --- Query Content ---
+# The actual CrowdStrike Query Language (CQL) code.
+# Using the YAML block scalar `|` allows for multi-line strings.
+cql: |
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // DNS Resolution Failure Analysis for Windows Endpoints
+  // ═══════════════════════════════════════════════════════════════════════════════
+  //
+  // DESCRIPTION:
+  // This query analyzes DNS request failures on Windows systems by filtering out 
+  // successful queries (QueryStatus = 0) and providing human-readable error codes
+  // and descriptions. It helps identify DNS infrastructure issues, DNS security 
+  // events, network connectivity problems, and potential DNS-based attacks.
+  //
+  // USE CASES:
+  // • DNS Infrastructure Monitoring: Identify DNS server failures, configuration 
+  //   issues, and network connectivity problems affecting name resolution
+  // • Security Analysis: Detect DNS tunneling, DGA (Domain Generation Algorithm) 
+  //   activity, DNS cache poisoning attempts, and DNS-based command & control
+  // • Network Troubleshooting: Analyze DNS timeout issues, malformed queries, 
+  //   and DNS server unavailability
+  // • Compliance & Auditing: Monitor DNS query patterns, validate DNS security 
+  //   configurations, and track DNS policy violations
+  // • Performance Analysis: Identify slow or failing DNS responses that may 
+  //   impact application performance and user experience
+  //
+  // BENEFITS:
+  // • Comprehensive error mapping with 100+ DNS status codes and descriptions
+  // • Real-time visibility into DNS resolution health across Windows endpoints
+  // • Enhanced security posture through DNS anomaly detection
+  // • Improved network performance through proactive DNS issue identification
+  // ═══════════════════════════════════════════════════════════════════════════════
+  
+  // Query to analyze DNS request failures on Windows systems with comprehensive error mapping
+  #repo = "base_sensor" #event_simpleName = "DnsRequest" event_platform = Win
+  
+  // Exclude successful DNS queries to focus on failures and issues
+  | QueryStatus != 0
+  
+  // Comprehensive DNS QueryStatus error code mapping with human-readable names and descriptions. Source https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes
+  | case {
+      QueryStatus = "0" | query_status_name := "SUCCESS" | query_status_description := "Successful DNS query";
+      QueryStatus = "3" | query_status_name := "ERROR_PATH_NOT_FOUND" | query_status_description := "The system cannot find the path specified.";
+      QueryStatus = "123" | query_status_name := "ERROR_INVALID_NAME" | query_status_description := "The filename, directory name, or volume label syntax is incorrect.";
+      QueryStatus = "1223" | query_status_name := "ERROR_CANCELLED" | query_status_description := "The operation was canceled by the user.";
+      QueryStatus = "1460" | query_status_name := "ERROR_TIMEOUT" | query_status_description := "This operation returned because the timeout period expired.";
+      QueryStatus = "4312" | query_status_name := "ERROR_OBJECT_NOT_FOUND" | query_status_description := "The object identifier does not represent a valid object.";
+      QueryStatus = "9001" | query_status_name := "DNS_ERROR_RCODE_FORMAT_ERROR" | query_status_description := "DNS server unable to interpret format.";
+      QueryStatus = "9002" | query_status_name := "DNS_ERROR_RCODE_SERVER_FAILURE" | query_status_description := "DNS server failure.";
+      QueryStatus = "9003" | query_status_name := "DNS_ERROR_RCODE_NAME_ERROR" | query_status_description := "DNS name does not exist.";
+      QueryStatus = "9004" | query_status_name := "DNS_ERROR_RCODE_NOT_IMPLEMENTED" | query_status_description := "DNS request not supported by name server.";
+      QueryStatus = "9005" | query_status_name := "DNS_ERROR_RCODE_REFUSED" | query_status_description := "DNS operation refused.";
+      QueryStatus = "9006" | query_status_name := "DNS_ERROR_RCODE_YXDOMAIN" | query_status_description := "DNS name that ought not exist, does exist.";
+      QueryStatus = "9007" | query_status_name := "DNS_ERROR_RCODE_YXRRSET" | query_status_description := "DNS RR set that ought not exist, does exist.";
+      QueryStatus = "9008" | query_status_name := "DNS_ERROR_RCODE_NXRRSET" | query_status_description := "DNS RR set that ought to exist, does not exist.";
+      QueryStatus = "9009" | query_status_name := "DNS_ERROR_RCODE_NOTAUTH" | query_status_description := "DNS server not authoritative for zone.";
+      QueryStatus = "9010" | query_status_name := "DNS_ERROR_RCODE_NOTZONE" | query_status_description := "DNS name in update or prereq is not in zone.";
+      QueryStatus = "9016" | query_status_name := "DNS_ERROR_RCODE_BADSIG" | query_status_description := "DNS signature failed to verify.";
+      QueryStatus = "9017" | query_status_name := "DNS_ERROR_RCODE_BADKEY" | query_status_description := "DNS bad key.";
+      QueryStatus = "9018" | query_status_name := "DNS_ERROR_RCODE_BADTIME" | query_status_description := "DNS signature validity expired.";
+      QueryStatus = "9101" | query_status_name := "DNS_ERROR_KEYMASTER_REQUIRED" | query_status_description := "Only the DNS server acting as the key master for the zone may perform this operation.";
+      QueryStatus = "9102" | query_status_name := "DNS_ERROR_NOT_ALLOWED_ON_SIGNED_ZONE" | query_status_description := "This operation is not allowed on a zone that is signed or has signing keys.";
+      QueryStatus = "9103" | query_status_name := "DNS_ERROR_NSEC3_INCOMPATIBLE_WITH_RSA_SHA1" | query_status_description := "NSEC3 is not compatible with the RSA-SHA-1 algorithm. Choose a different algorithm or use NSEC.";
+      QueryStatus = "9104" | query_status_name := "DNS_ERROR_NOT_ENOUGH_SIGNING_KEY_DESCRIPTORS" | query_status_description := "The zone does not have enough signing keys. There must be at least one key signing key (KSK) and at least one zone signing key (ZSK).";
+      QueryStatus = "9105" | query_status_name := "DNS_ERROR_UNSUPPORTED_ALGORITHM" | query_status_description := "The specified algorithm is not supported.";
+      QueryStatus = "9106" | query_status_name := "DNS_ERROR_INVALID_KEY_SIZE" | query_status_description := "The specified key size is not supported.";
+      QueryStatus = "9107" | query_status_name := "DNS_ERROR_SIGNING_KEY_NOT_ACCESSIBLE" | query_status_description := "One or more of the signing keys for a zone are not accessible to the DNS server. Zone signing will not be operational until this error is resolved.";
+      QueryStatus = "9108" | query_status_name := "DNS_ERROR_KSP_DOES_NOT_SUPPORT_PROTECTION" | query_status_description := "The specified key storage provider does not support DPAPI++ data protection. Zone signing will not be operational until this error is resolved.";
+      QueryStatus = "9109" | query_status_name := "DNS_ERROR_UNEXPECTED_DATA_PROTECTION_ERROR" | query_status_description := "An unexpected DPAPI++ error was encountered. Zone signing will not be operational until this error is resolved.";
+      QueryStatus = "9110" | query_status_name := "DNS_ERROR_UNEXPECTED_CNG_ERROR" | query_status_description := "An unexpected crypto error was encountered. Zone signing may not be operational until this error is resolved.";
+      QueryStatus = "9111" | query_status_name := "DNS_ERROR_UNKNOWN_SIGNING_PARAMETER_VERSION" | query_status_description := "The DNS server encountered a signing key with an unknown version. Zone signing will not be operational until this error is resolved.";
+      QueryStatus = "9112" | query_status_name := "DNS_ERROR_KSP_NOT_ACCESSIBLE" | query_status_description := "The specified key service provider cannot be opened by the DNS server.";
+      QueryStatus = "9113" | query_status_name := "DNS_ERROR_TOO_MANY_SKDS" | query_status_description := "The DNS server cannot accept any more signing keys with the specified algorithm and KSK flag value for this zone.";
+      QueryStatus = "9114" | query_status_name := "DNS_ERROR_INVALID_ROLLOVER_PERIOD" | query_status_description := "The specified rollover period is invalid.";
+      QueryStatus = "9115" | query_status_name := "DNS_ERROR_INVALID_INITIAL_ROLLOVER_OFFSET" | query_status_description := "The specified initial rollover offset is invalid.";
+      QueryStatus = "9116" | query_status_name := "DNS_ERROR_ROLLOVER_IN_PROGRESS" | query_status_description := "The specified signing key is already in process of rolling over keys.";
+      QueryStatus = "9117" | query_status_name := "DNS_ERROR_STANDBY_KEY_NOT_PRESENT" | query_status_description := "The specified signing key does not have a standby key to revoke.";
+      QueryStatus = "9118" | query_status_name := "DNS_ERROR_NOT_ALLOWED_ON_ZSK" | query_status_description := "This operation is not allowed on a zone signing key (ZSK).";
+      QueryStatus = "9119" | query_status_name := "DNS_ERROR_NOT_ALLOWED_ON_ACTIVE_SKD" | query_status_description := "This operation is not allowed on an active signing key.";
+      QueryStatus = "9120" | query_status_name := "DNS_ERROR_ROLLOVER_ALREADY_QUEUED" | query_status_description := "The specified signing key is already queued for rollover.";
+      QueryStatus = "9121" | query_status_name := "DNS_ERROR_NOT_ALLOWED_ON_UNSIGNED_ZONE" | query_status_description := "This operation is not allowed on an unsigned zone.";
+      QueryStatus = "9122" | query_status_name := "DNS_ERROR_BAD_KEYMASTER" | query_status_description := "This operation could not be completed because the DNS server listed as the current key master for this zone is down or misconfigured. Resolve the problem on the current key master for this zone or use another DNS server to seize the key master role.";
+      QueryStatus = "9123" | query_status_name := "DNS_ERROR_INVALID_SIGNATURE_VALIDITY_PERIOD" | query_status_description := "The specified signature validity period is invalid.";
+      QueryStatus = "9124" | query_status_name := "DNS_ERROR_INVALID_NSEC3_ITERATION_COUNT" | query_status_description := "The specified NSEC3 iteration count is higher than allowed by the minimum key length used in the zone.";
+      QueryStatus = "9125" | query_status_name := "DNS_ERROR_DNSSEC_IS_DISABLED" | query_status_description := "This operation could not be completed because the DNS server has been configured with DNSSEC features disabled. Enable DNSSEC on the DNS server.";
+      QueryStatus = "9126" | query_status_name := "DNS_ERROR_INVALID_XML" | query_status_description := "This operation could not be completed because the XML stream received is empty or syntactically invalid.";
+      QueryStatus = "9127" | query_status_name := "DNS_ERROR_NO_VALID_TRUST_ANCHORS" | query_status_description := "This operation completed, but no trust anchors were added because all of the trust anchors received were either invalid, unsupported, expired, or would not become valid in less than 30 days.";
+      QueryStatus = "9128" | query_status_name := "DNS_ERROR_ROLLOVER_NOT_POKEABLE" | query_status_description := "The specified signing key is not waiting for parental DS update.";
+      QueryStatus = "9129" | query_status_name := "DNS_ERROR_NSEC3_NAME_COLLISION" | query_status_description := "Hash collision detected during NSEC3 signing. Specify a different user-provided salt, or use a randomly generated salt, and attempt to sign the zone again.";
+      QueryStatus = "9130" | query_status_name := "DNS_ERROR_NSEC_INCOMPATIBLE_WITH_NSEC3_RSA_SHA1" | query_status_description := "NSEC is not compatible with the NSEC3-RSA-SHA-1 algorithm. Choose a different algorithm or use NSEC3.";
+      QueryStatus = "9501" | query_status_name := "DNS_INFO_NO_RECORDS" | query_status_description := "No records found for given DNS query.";
+      QueryStatus = "9502" | query_status_name := "DNS_ERROR_BAD_PACKET" | query_status_description := "Bad DNS packet.";
+      QueryStatus = "9503" | query_status_name := "DNS_ERROR_NO_PACKET" | query_status_description := "No DNS packet.";
+      QueryStatus = "9504" | query_status_name := "DNS_ERROR_RCODE" | query_status_description := "DNS error, check rcode.";
+      QueryStatus = "9505" | query_status_name := "DNS_ERROR_UNSECURE_PACKET" | query_status_description := "Unsecured DNS packet.";
+      QueryStatus = "9506" | query_status_name := "DNS_REQUEST_PENDING" | query_status_description := "DNS query request is pending.";
+      QueryStatus = "9551" | query_status_name := "DNS_ERROR_INVALID_TYPE" | query_status_description := "Invalid DNS type.";
+      QueryStatus = "9552" | query_status_name := "DNS_ERROR_INVALID_IP_ADDRESS" | query_status_description := "Invalid IP address.";
+      QueryStatus = "9553" | query_status_name := "DNS_ERROR_INVALID_PROPERTY" | query_status_description := "Invalid property.";
+      QueryStatus = "9554" | query_status_name := "DNS_ERROR_TRY_AGAIN_LATER" | query_status_description := "Try DNS operation again later.";
+      QueryStatus = "9555" | query_status_name := "DNS_ERROR_NOT_UNIQUE" | query_status_description := "Record for given name and type is not unique.";
+      QueryStatus = "9556" | query_status_name := "DNS_ERROR_NON_RFC_NAME" | query_status_description := "DNS name does not comply with RFC specifications.";
+      QueryStatus = "9557" | query_status_name := "DNS_STATUS_FQDN" | query_status_description := "DNS name is a fully-qualified DNS name.";
+      QueryStatus = "9558" | query_status_name := "DNS_STATUS_DOTTED_NAME" | query_status_description := "DNS name is dotted (multi-label).";
+      QueryStatus = "9559" | query_status_name := "DNS_STATUS_SINGLE_PART_NAME" | query_status_description := "DNS name is a single-part name.";
+      QueryStatus = "9560" | query_status_name := "DNS_ERROR_INVALID_NAME_CHAR" | query_status_description := "DNS name contains an invalid character.";
+      QueryStatus = "9561" | query_status_name := "DNS_ERROR_NUMERIC_NAME" | query_status_description := "DNS name is entirely numeric.";
+      QueryStatus = "9562" | query_status_name := "DNS_ERROR_NOT_ALLOWED_ON_ROOT_SERVER" | query_status_description := "The operation requested is not permitted on a DNS root server.";
+      QueryStatus = "9563" | query_status_name := "DNS_ERROR_NOT_ALLOWED_UNDER_DELEGATION" | query_status_description := "The record could not be created because this part of the DNS namespace has been delegated to another server.";
+      QueryStatus = "9564" | query_status_name := "DNS_ERROR_CANNOT_FIND_ROOT_HINTS" | query_status_description := "The DNS server could not find a set of root hints.";
+      QueryStatus = "9565" | query_status_name := "DNS_ERROR_INCONSISTENT_ROOT_HINTS" | query_status_description := "The DNS server found root hints but they were not consistent across all adapters.";
+      QueryStatus = "9566" | query_status_name := "DNS_ERROR_DWORD_VALUE_TOO_SMALL" | query_status_description := "The specified value is too small for this parameter.";
+      QueryStatus = "9567" | query_status_name := "DNS_ERROR_DWORD_VALUE_TOO_LARGE" | query_status_description := "The specified value is too large for this parameter.";
+      QueryStatus = "9568" | query_status_name := "DNS_ERROR_BACKGROUND_LOADING" | query_status_description := "This operation is not allowed while the DNS server is loading zones in the background. Please try again later.";
+      QueryStatus = "9569" | query_status_name := "DNS_ERROR_NOT_ALLOWED_ON_RODC" | query_status_description := "The operation requested is not permitted on against a DNS server running on a read-only DC.";
+      QueryStatus = "9570" | query_status_name := "DNS_ERROR_NOT_ALLOWED_UNDER_DNAME" | query_status_description := "No data is allowed to exist underneath a DNAME record.";
+      QueryStatus = "9571" | query_status_name := "DNS_ERROR_DELEGATION_REQUIRED" | query_status_description := "This operation requires credentials delegation.";
+      QueryStatus = "9572" | query_status_name := "DNS_ERROR_INVALID_POLICY_TABLE" | query_status_description := "Name resolution policy table has been corrupted. DNS resolution will fail until it is fixed. Contact your network administrator.";
+      QueryStatus = "9601" | query_status_name := "DNS_ERROR_ZONE_DOES_NOT_EXIST" | query_status_description := "DNS zone does not exist.";
+      QueryStatus = "9602" | query_status_name := "DNS_ERROR_NO_ZONE_INFO" | query_status_description := "DNS zone information not available.";
+      QueryStatus = "9603" | query_status_name := "DNS_ERROR_INVALID_ZONE_OPERATION" | query_status_description := "Invalid operation for DNS zone.";
+      QueryStatus = "9604" | query_status_name := "DNS_ERROR_ZONE_CONFIGURATION_ERROR" | query_status_description := "Invalid DNS zone configuration.";
+      QueryStatus = "9605" | query_status_name := "DNS_ERROR_ZONE_HAS_NO_SOA_RECORD" | query_status_description := "DNS zone has no start of authority (SOA) record.";
+      QueryStatus = "9606" | query_status_name := "DNS_ERROR_ZONE_HAS_NO_NS_RECORDS" | query_status_description := "DNS zone has no Name Server (NS) record.";
+      QueryStatus = "9607" | query_status_name := "DNS_ERROR_ZONE_LOCKED" | query_status_description := "DNS zone is locked.";
+      QueryStatus = "9608" | query_status_name := "DNS_ERROR_ZONE_CREATION_FAILED" | query_status_description := "DNS zone creation failed.";
+      QueryStatus = "9609" | query_status_name := "DNS_ERROR_ZONE_ALREADY_EXISTS" | query_status_description := "DNS zone already exists.";
+      QueryStatus = "9610" | query_status_name := "DNS_ERROR_AUTOZONE_ALREADY_EXISTS" | query_status_description := "DNS automatic zone already exists.";
+      QueryStatus = "9611" | query_status_name := "DNS_ERROR_INVALID_ZONE_TYPE" | query_status_description := "Invalid DNS zone type.";
+      QueryStatus = "9612" | query_status_name := "DNS_ERROR_SECONDARY_REQUIRES_MASTER_IP" | query_status_description := "Secondary DNS zone requires master IP address.";
+      QueryStatus = "9613" | query_status_name := "DNS_ERROR_ZONE_NOT_SECONDARY" | query_status_description := "DNS zone not secondary.";
+      QueryStatus = "9614" | query_status_name := "DNS_ERROR_NEED_SECONDARY_ADDRESSES" | query_status_description := "Need secondary IP address.";
+      QueryStatus = "9615" | query_status_name := "DNS_ERROR_WINS_INIT_FAILED" | query_status_description := "WINS initialization failed.";
+      QueryStatus = "9616" | query_status_name := "DNS_ERROR_NEED_WINS_SERVERS" | query_status_description := "Need WINS servers.";
+      QueryStatus = "9617" | query_status_name := "DNS_ERROR_NBSTAT_INIT_FAILED" | query_status_description := "NBTSTAT initialization call failed.";
+      QueryStatus = "9618" | query_status_name := "DNS_ERROR_SOA_DELETE_INVALID" | query_status_description := "Invalid delete of start of authority (SOA).";
+      QueryStatus = "9619" | query_status_name := "DNS_ERROR_FORWARDER_ALREADY_EXISTS" | query_status_description := "A conditional forwarding zone already exists for that name.";
+      QueryStatus = "9620" | query_status_name := "DNS_ERROR_ZONE_REQUIRES_MASTER_IP" | query_status_description := "This zone must be configured with one or more master DNS server IP addresses.";
+      QueryStatus = "9621" | query_status_name := "DNS_ERROR_ZONE_IS_SHUTDOWN" | query_status_description := "The operation cannot be performed because this zone is shut down.";
+      QueryStatus = "9622" | query_status_name := "DNS_ERROR_ZONE_LOCKED_FOR_SIGNING" | query_status_description := "This operation cannot be performed because the zone is currently being signed. Please try again later.";
+      QueryStatus = "9651" | query_status_name := "DNS_ERROR_PRIMARY_REQUIRES_DATAFILE" | query_status_description := "Primary DNS zone requires datafile.";
+      QueryStatus = "9652" | query_status_name := "DNS_ERROR_INVALID_DATAFILE_NAME" | query_status_description := "Invalid datafile name for DNS zone.";
+      QueryStatus = "9653" | query_status_name := "DNS_ERROR_DATAFILE_OPEN_FAILURE" | query_status_description := "Failed to open datafile for DNS zone.";
+      QueryStatus = "9654" | query_status_name := "DNS_ERROR_FILE_WRITEBACK_FAILED" | query_status_description := "Failed to write datafile for DNS zone.";
+      QueryStatus = "9655" | query_status_name := "DNS_ERROR_DATAFILE_PARSING" | query_status_description := "Failure while reading datafile for DNS zone.";
+      QueryStatus = "9701" | query_status_name := "DNS_ERROR_RECORD_DOES_NOT_EXIST" | query_status_description := "DNS record does not exist.";
+      QueryStatus = "9702" | query_status_name := "DNS_ERROR_RECORD_FORMAT" | query_status_description := "DNS record format error.";
+      QueryStatus = "9703" | query_status_name := "DNS_ERROR_NODE_CREATION_FAILED" | query_status_description := "Node creation failure in DNS.";
+      QueryStatus = "9704" | query_status_name := "DNS_ERROR_UNKNOWN_RECORD_TYPE" | query_status_description := "Unknown DNS record type.";
+      QueryStatus = "9705" | query_status_name := "DNS_ERROR_RECORD_TIMED_OUT" | query_status_description := "DNS record timed out.";
+      QueryStatus = "9706" | query_status_name := "DNS_ERROR_NAME_NOT_IN_ZONE" | query_status_description := "Name not in DNS zone.";
+      QueryStatus = "9707" | query_status_name := "DNS_ERROR_CNAME_LOOP" | query_status_description := "CNAME loop detected.";
+      QueryStatus = "9708" | query_status_name := "DNS_ERROR_NODE_IS_CNAME" | query_status_description := "Node is a CNAME DNS record.";
+      QueryStatus = "9709" | query_status_name := "DNS_ERROR_CNAME_COLLISION" | query_status_description := "A CNAME record already exists for given name.";
+      QueryStatus = "9710" | query_status_name := "DNS_ERROR_RECORD_ONLY_AT_ZONE_ROOT" | query_status_description := "Record only at DNS zone root.";
+      QueryStatus = "9711" | query_status_name := "DNS_ERROR_RECORD_ALREADY_EXISTS" | query_status_description := "DNS record already exists.";
+      QueryStatus = "9712" | query_status_name := "DNS_ERROR_SECONDARY_DATA" | query_status_description := "Secondary DNS zone data error.";
+      QueryStatus = "9713" | query_status_name := "DNS_ERROR_NO_CREATE_CACHE_DATA" | query_status_description := "Could not create DNS cache data.";
+      QueryStatus = "9714" | query_status_name := "DNS_ERROR_NAME_DOES_NOT_EXIST" | query_status_description := "DNS name does not exist.";
+      QueryStatus = "9715" | query_status_name := "DNS_WARNING_PTR_CREATE_FAILED" | query_status_description := "Could not create pointer (PTR) record.";
+      QueryStatus = "9716" | query_status_name := "DNS_WARNING_DOMAIN_UNDELETED" | query_status_description := "DNS domain was undeleted.";
+      QueryStatus = "9717" | query_status_name := "DNS_ERROR_DS_UNAVAILABLE" | query_status_description := "The directory service is unavailable.";
+      QueryStatus = "9718" | query_status_name := "DNS_ERROR_DS_ZONE_ALREADY_EXISTS" | query_status_description := "DNS zone already exists in the directory service.";
+      QueryStatus = "9719" | query_status_name := "DNS_ERROR_NO_BOOTFILE_IF_DS_ZONE" | query_status_description := "DNS server not creating or reading the boot file for the directory service integrated DNS zone.";
+      QueryStatus = "9720" | query_status_name := "DNS_ERROR_NODE_IS_DNAME" | query_status_description := "Node is a DNAME DNS record.";
+      QueryStatus = "9721" | query_status_name := "DNS_ERROR_DNAME_COLLISION" | query_status_description := "A DNAME record already exists for given name.";
+      QueryStatus = "9722" | query_status_name := "DNS_ERROR_ALIAS_LOOP" | query_status_description := "An alias loop has been detected with either CNAME or DNAME records.";
+      QueryStatus = "9751" | query_status_name := "DNS_INFO_AXFR_COMPLETE" | query_status_description := "DNS AXFR (zone transfer) complete.";
+      QueryStatus = "9752" | query_status_name := "DNS_ERROR_AXFR" | query_status_description := "DNS zone transfer failed.";
+      QueryStatus = "9753" | query_status_name := "DNS_INFO_ADDED_LOCAL_WINS" | query_status_description := "Added local WINS server.";
+      QueryStatus = "9801" | query_status_name := "DNS_STATUS_CONTINUE_NEEDED" | query_status_description := "Secure update call needs to continue update request.";
+      QueryStatus = "9851" | query_status_name := "DNS_ERROR_NO_TCPIP" | query_status_description := "TCP/IP network protocol not installed.";
+      QueryStatus = "9852" | query_status_name := "DNS_ERROR_NO_DNS_SERVERS" | query_status_description := "No DNS servers configured for local system.";
+      QueryStatus = "9901" | query_status_name := "DNS_ERROR_DP_DOES_NOT_EXIST" | query_status_description := "The specified directory partition does not exist.";
+      QueryStatus = "9902" | query_status_name := "DNS_ERROR_DP_ALREADY_EXISTS" | query_status_description := "The specified directory partition already exists.";
+      QueryStatus = "9903" | query_status_name := "DNS_ERROR_DP_NOT_ENLISTED" | query_status_description := "This DNS server is not enlisted in the specified directory partition.";
+      QueryStatus = "9904" | query_status_name := "DNS_ERROR_DP_ALREADY_ENLISTED" | query_status_description := "This DNS server is already enlisted in the specified directory partition.";
+      QueryStatus = "9905" | query_status_name := "DNS_ERROR_DP_NOT_AVAILABLE" | query_status_description := "The directory partition is not available at this time. Please wait a few minutes and try again.";
+      QueryStatus = "9906" | query_status_name := "DNS_ERROR_DP_FSMO_ERROR" | query_status_description := "The operation failed because the domain naming master FSMO role could not be reached. The domain controller holding the domain naming master FSMO role is down or unable to service the request or is not running Windows Server 2003 or later.";
+      QueryStatus = "10049" | query_status_name := "WSAEADDRNOTAVAIL" | query_status_description := "The requested address is not valid in its context.";
+      QueryStatus = "10051" | query_status_name := "WSAENETUNREACH" | query_status_description := "A socket operation was attempted to an unreachable network.";
+      QueryStatus = "10055" | query_status_name := "WSAENOBUFS" | query_status_description := "An operation on a socket could not be performed because the system lacked sufficient buffer space or because a queue was full.";
+      QueryStatus = "10065" | query_status_name := "WSAEHOSTUNREACH" | query_status_description := "A socket operation was attempted to an unreachable host.";
+      * | query_status_name := format("UNKNOWN_STATUS_%s", field=QueryStatus) | query_status_description := format("Unknown DNS status code: %s", field=QueryStatus)
+  }
+  
+  // Comprehensive severity classification using in() function for all DNS status codes
+  | case {
+      // CRITICAL - Infrastructure failures, no DNS servers, network unreachable
+      in(field="QueryStatus", values=["9002", "9852", "10051", "9851", "9717", "9572", "9621", "9620", "9608", "9653", "9654", "9655"]) | severity := "CRITICAL";
+      
+      // HIGH - DNS resolution failures, timeouts, refused queries, name errors  
+      in(field="QueryStatus", values=["9003", "9714", "1460", "9005", "9001", "9004", "9705", "9122", "9564", "9565", "9125", "9126", "9572", "10049"]) | severity := "HIGH";
+      
+      // MEDIUM - Configuration errors, invalid parameters, record issues
+      in(field="QueryStatus", values=["9501", "9552", "9551", "9553", "9554", "9555", "9556", "9560", "9561", "9566", "9567", "9568", "9569", "9570", "9571", "9601", "9602", "9603", "9604", "9605", "9606", "9607", "9609", "9610", "9611", "9612", "9613", "9614", "9615", "9616", "9617", "9618", "9619", "9622", "9651", "9652", "9701", "9702", "9703", "9704", "9706", "9707", "9708", "9709", "9710", "9711", "9712", "9713", "9718", "9719", "9720", "9721", "9722", "9752", "9901", "9902", "9903", "9904", "9905", "9906"]) | severity := "MEDIUM";
+      
+      // LOW - Pending requests, informational messages, warnings, DNSSEC issues, status messages
+      in(field="QueryStatus", values=["9506", "123", "3", "1223", "9557", "9558", "9559", "9715", "9716", "9751", "9753", "9801", "9016", "9017", "9018", "9101", "9102", "9103", "9104", "9105", "9106", "9107", "9108", "9109", "9110", "9111", "9112", "9113", "9114", "9115", "9116", "9117", "9118", "9119", "9120", "9121", "9123", "9124", "9127", "9128", "9129", "9130"]) | severity := "LOW";
+      
+      // INFORMATIONAL - Status codes that represent normal operations or informational messages
+      in(field="QueryStatus", values=["0", "9006", "9007", "9008", "9009", "9010", "9502", "9503", "9504", "9505"]) | severity := "INFO";
+      
+      * | severity := "UNKNOWN"
+  }
+  
+  // Select relevant fields for comprehensive DNS failure analysis
+  | select([
+      @timestamp,
+      aid,
+      ComputerName,
+      ContextProcessId,
+      ContextBaseFileName,
+      DomainName,
+      FirstIP4Record,
+      IP4Records,
+      LocalAddressIP4,
+      RespondingDnsServer,
+      DnsResponseType,
+      QueryStatus,
+      RequestType,
+      query_status_name,
+      query_status_description,
+      severity
+  ])
+  
+  // Display results in comprehensive table format for analysis
+  | table([
+      @timestamp,
+      ComputerName,
+      aid,
+      DomainName,
+      ContextBaseFileName,
+      FirstIP4Record,
+      RespondingDnsServer,
+      query_status_name,
+      query_status_description,
+      severity,
+      QueryStatus
+  ], sortby=@timestamp, order=desc, limit=10000)
+
+# Explanation of the query.
+# Using the YAML block scalar `|` allows for multi-line strings.
+# Uses markdown for formatting on the webpage.
+explanation: |
+  USE CASES:
+   • DNS Infrastructure Monitoring: Identify DNS server failures, configuration issues, and network connectivity problems affecting name resolution
+   • Security Analysis: Detect DNS tunneling, DGA (Domain Generation Algorithm) activity, DNS cache poisoning attempts, and DNS-based command & control
+   • Network Troubleshooting: Analyze DNS timeout issues, malformed queries, and DNS server unavailability
+   • Compliance & Auditing: Monitor DNS query patterns, validate DNS security configurations, and track DNS policy violations
+   • Performance Analysis: Identify slow or failing DNS responses that may impact application performance and user experience
