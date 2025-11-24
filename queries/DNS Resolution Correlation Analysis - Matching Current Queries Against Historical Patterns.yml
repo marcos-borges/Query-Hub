@@ -1,0 +1,128 @@
+# --- Query Metadata ---
+# Human-readable name for the query. Will be displayed as the title.
+name: DNS Resolution Correlation Analysis - Matching Current Queries Against Historical Patterns
+
+# Description of what the query does and its purpose.
+# Using the YAML block scalar `|` allows for multi-line strings.
+description: |
+  This query performs DNS correlation analysis by creating a dynamic lookup table from historical DNS requests (last 7 days) and then matching current DNS queries against this baseline. It identifies which domains and DNS servers are being queried consistently over time, collecting both IPv4 and IPv6 resolution records for comprehensive network visibility and anomaly detection.
+
+# The author or team that created the query.
+author: Marcos Ferreira
+
+# The required log sources to run this query successfully in Next-Gen SIEM.
+# This will be displayed in the UI to inform the user.
+log_sources:
+  - Endpoint
+
+# The CrowdStrike modules required to run this query.
+cs_required_modules:
+  - Insight
+
+# Tags for filtering and categorization.
+# Include relevant techniques, tactics, or platforms.
+tags:
+  - Hunting
+
+# --- Query Content ---
+# The actual CrowdStrike Query Language (CQL) code.
+# Using the YAML block scalar `|` allows for multi-line strings.
+cql: |
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // DNS Resolution Correlation Analysis - Matching Current Queries Against Historical Patterns
+  // ═══════════════════════════════════════════════════════════════════════════════
+  //
+  // DESCRIPTION:
+  // This query performs DNS correlation analysis by creating a dynamic lookup 
+  // table from historical DNS requests (last 7 days) and then matching current DNS 
+  // queries against this baseline. It identifies which domains and DNS servers are 
+  // being queried consistently over time, collecting both IPv4 and IPv6 resolution 
+  // records for comprehensive network visibility and anomaly detection.
+  //
+  // USE CASES:
+  // • DNS Baseline Analysis: Establish normal DNS query patterns for specific domains
+  //   and detect deviations from established baselines
+  // • Threat Hunting: Identify suspicious domain resolution patterns by comparing 
+  //   current activity against historical DNS behavior
+  // • Network Forensics: Correlate DNS queries across different time periods to 
+  //   understand attack progression and infrastructure changes
+  // • DNS Infrastructure Monitoring: Track DNS server consistency and resolution 
+  //   patterns for performance and reliability analysis
+  // • Security Investigation: Match specific domains of interest against historical 
+  //   DNS activity to understand attack timelines and infrastructure usage
+  //
+  // BENEFITS:
+  // • Dynamic historical baseline creation using defineTable() with 7-day lookback
+  // • Advanced pattern matching with wildcard support for flexible domain filtering
+  // • Comprehensive IPv4 and IPv6 resolution record collection
+  // • DNS server correlation analysis for infrastructure mapping
+  // • Enhanced security posture through temporal DNS pattern analysis
+  // ═══════════════════════════════════════════════════════════════════════════════
+  
+  /* Create dynamic lookup table from historical DNS requests (7-day baseline)
+     This generates a reference dataset of domains that have been queried historically,
+     allowing for correlation analysis against current DNS activity patterns */
+  defineTable(query={
+      #event_simpleName = "DnsRequest" 
+      | IP4Records =~ wildcard(?{IP4RecordsInput="*"})    // Filter for events with IPv4 records using user parameter
+      | DomainName =~ wildcard(?{DomainNameInput="*"})    // Filter for specific domains using wildcard matching
+  }, include=[DomainName], name="DNStoInvestigate", start=7d)
+  
+  // Query current DNS requests for correlation analysis
+  | #event_simpleName = "DnsRequest"
+  
+  /* Match current DNS queries against the historical baseline using lookup table
+     This correlation identifies domains that appear in both current and historical 
+     datasets, enabling pattern analysis and anomaly detection */
+  | match(file="DNStoInvestigate", field=[DomainName], column=DomainName)
+  
+  /* Group results by DNS server and domain name to analyze resolution patterns
+     Collect both IPv4 and IPv6 records to provide comprehensive view of DNS 
+     resolution behavior across different IP protocol versions */
+  | groupBy([RespondingDnsServer, DomainName], function=collect([IP4Records, IP6Records]))
+  
+  // Remove semicolons from IP4Records and IP6Records using replace() function
+  | replace(";", with="\n", field=IP4Records)
+  | replace(";", with="\n", field=IP6Records)
+  
+  // Split semicolon-separated IP strings into arrays first, then deduplicate
+  | splitString(field="IP4Records", by="\n", as="ipv4_split")
+  | splitString(field="IP6Records", by="\n", as="ipv6_split")
+  
+  // Filter out empty elements from the split arrays
+  | array:filter(array="ipv4_split[]", var="ip", function={ip != ""}, asArray="clean_ipv4[]")
+  | array:filter(array="ipv6_split[]", var="ip", function={ip != ""}, asArray="clean_ipv6[]")
+  
+  // Now deduplicate the cleaned arrays using proper array:dedup() syntax
+  | array:dedup("clean_ipv4[]", asArray="unique_ipv4[]")
+  | array:dedup("clean_ipv6[]", asArray="unique_ipv6[]")
+  
+  // Add analysis fields for enhanced security context and investigation support
+  | resolution_diversity := array:length("unique_ipv4[]") + array:length("unique_ipv6[]")
+  | case { unique_ipv4 = * | has_ipv4 :=  "Yes"; * | has_ipv4 := "No" }
+  | case { unique_ipv6 = * | has_ipv6 := "Yes"; * | has_ipv6 := "No" }
+  
+  // Sort by resolution diversity to identify domains with multiple IP resolutions
+  | sort(resolution_diversity, order=desc)
+  
+  // Display comprehensive results for DNS correlation analysis and threat hunting
+  | table([
+      RespondingDnsServer,
+      DomainName,
+      resolution_diversity,
+      has_ipv4,
+      has_ipv6,
+      IP4Records,
+      IP6Records
+  ], sortby=resolution_diversity, order=desc, limit=500)
+
+# Explanation of the query.
+# Using the YAML block scalar `|` allows for multi-line strings.
+# Uses markdown for formatting on the webpage.
+explanation: |
+  USE CASES:
+   • DNS Baseline Analysis: Establish normal DNS query patterns for specific domains and detect deviations from established baselines
+   • Threat Hunting: Identify suspicious domain resolution patterns by comparing current activity against historical DNS behavior
+   • Network Forensics: Correlate DNS queries across different time periods to understand attack progression and infrastructure changes
+   • DNS Infrastructure Monitoring: Track DNS server consistency and resolution patterns for performance and reliability analysis
+   • Security Investigation: Match specific domains of interest against historical DNS activity to understand attack timelines and infrastructure usage
